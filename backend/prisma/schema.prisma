@@ -1,0 +1,473 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Роли пользователей в команде
+enum UserRole {
+  DEVELOPER
+  DESIGNER
+  PM
+  ANALYST
+  QA
+  DEVOPS
+  OTHER
+}
+
+// Статус проекта
+enum ProjectStatus {
+  IDEA
+  RECRUITING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+// Тип свайпа
+enum SwipeType {
+  LIKE
+  DISLIKE
+  SUPERLIKE
+}
+
+// Статус задачи на kanban
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  REVIEW
+  DONE
+}
+
+// Приоритет задачи
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+// Статус участника команды
+enum TeamMemberStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+}
+
+// Тип мероприятия
+enum EventType {
+  HACKATHON
+  MEETUP
+  WORKSHOP
+  CONFERENCE
+  COMPETITION
+}
+
+// Тип уведомления
+enum NotificationType {
+  MATCH
+  SWIPE
+  TEAM_INVITE
+  TEAM_RESPONSE
+  NEW_MESSAGE
+  RATING_RECEIVED
+  TASK_ASSIGNED
+}
+
+// Пользователь
+model User {
+  id              String   @id @default(cuid())
+  email           String   @unique
+  password        String?  // Хеш пароля (null если регистрация не завершена)
+  isEmailVerified Boolean  @default(false)
+  name            String?
+  avatar          String?
+  bio             String?
+  role            UserRole @default(DEVELOPER)
+
+  // Время, которое пользователь может уделять (часов в неделю)
+  hoursPerWeek Int @default(10)
+
+  // Ссылки на портфолио
+  github    String?
+  linkedin  String?
+  telegram  String?
+  portfolio String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Связи
+  skills          UserSkill[]
+  ownedProjects   Project[]       @relation("ProjectOwner")
+  teamMemberships TeamMember[]
+  swipesGiven     Swipe[]         @relation("SwipeFrom")
+  swipesReceived  Swipe[]         @relation("SwipeTo")
+  messages        Message[]
+  chatRooms       ChatRoomMember[]
+  tasks           Task[]          @relation("TaskAssignee")
+  createdTasks    Task[]          @relation("TaskCreator")
+  ratingsGiven    Rating[]        @relation("RatingFrom")
+  ratingsReceived Rating[]        @relation("RatingTo")
+  eventParticipations EventParticipant[]
+  organizedEvents Event[]         @relation("EventOrganizer")
+  portfolioProjects PortfolioProject[]
+  verificationCodes VerificationCode[]
+  refreshTokens   RefreshToken[]
+  notifications   Notification[]
+}
+
+// Навыки
+model Skill {
+  id       String      @id @default(cuid())
+  name     String      @unique
+  category String?     // frontend, backend, design, management, etc.
+
+  users    UserSkill[]
+  projectRequirements ProjectSkill[]
+}
+
+// Связь пользователь-навык (many-to-many с уровнем)
+model UserSkill {
+  id      String @id @default(cuid())
+  userId  String
+  skillId String
+  level   Int    @default(1) // 1-5
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  skill Skill @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, skillId])
+}
+
+// Проект
+model Project {
+  id          String        @id @default(cuid())
+  title       String
+  description String
+  status      ProjectStatus @default(IDEA)
+
+  // Timeline
+  startDate   DateTime?
+  endDate     DateTime?
+
+  // Требования
+  maxMembers  Int           @default(5)
+
+  // AI оценка
+  aiSuccessScore Float?     // 0-100
+  aiAnalysis     String?    // JSON с анализом
+
+  ownerId     String
+  owner       User          @relation("ProjectOwner", fields: [ownerId], references: [id])
+
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  // Связи
+  requiredSkills ProjectSkill[]
+  team           Team?
+  swipes         Swipe[]
+  tags           ProjectTag[]
+}
+
+// Требуемые навыки проекта
+model ProjectSkill {
+  id        String @id @default(cuid())
+  projectId String
+  skillId   String
+  minLevel  Int    @default(1) // минимальный уровень навыка
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  skill   Skill   @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, skillId])
+}
+
+// Теги проекта
+model ProjectTag {
+  id        String  @id @default(cuid())
+  projectId String
+  tag       String
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, tag])
+}
+
+// Команда
+model Team {
+  id        String   @id @default(cuid())
+  projectId String   @unique
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members  TeamMember[]
+  chatRoom ChatRoom?
+  tasks    Task[]
+}
+
+// Участник команды
+model TeamMember {
+  id       String           @id @default(cuid())
+  teamId   String
+  userId   String
+  role     UserRole
+  status   TeamMemberStatus @default(PENDING)
+  joinedAt DateTime         @default(now())
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, userId])
+}
+
+// Свайп (лайк/дизлайк)
+model Swipe {
+  id        String    @id @default(cuid())
+  type      SwipeType
+
+  // Свайп может быть от пользователя к проекту или от проекта к пользователю
+  fromUserId String?
+  toUserId   String?
+  projectId  String?
+
+  fromUser  User?    @relation("SwipeFrom", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUser    User?    @relation("SwipeTo", fields: [toUserId], references: [id], onDelete: Cascade)
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([fromUserId, projectId])
+  @@unique([fromUserId, toUserId, projectId])
+}
+
+// Матч (взаимный лайк)
+model Match {
+  id        String   @id @default(cuid())
+  userId    String
+  projectId String
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, projectId])
+}
+
+// Чат комната
+model ChatRoom {
+  id        String   @id @default(cuid())
+  name      String?
+  isTeamChat Boolean @default(false)
+
+  teamId    String?  @unique
+  team      Team?    @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members  ChatRoomMember[]
+  messages Message[]
+}
+
+// Участник чата
+model ChatRoomMember {
+  id         String   @id @default(cuid())
+  chatRoomId String
+  userId     String
+  joinedAt   DateTime @default(now())
+  lastReadAt DateTime @default(now())
+
+  chatRoom ChatRoom @relation(fields: [chatRoomId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([chatRoomId, userId])
+}
+
+// Сообщение
+model Message {
+  id         String   @id @default(cuid())
+  content    String
+  chatRoomId String
+  senderId   String
+
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  chatRoom ChatRoom @relation(fields: [chatRoomId], references: [id], onDelete: Cascade)
+  sender   User     @relation(fields: [senderId], references: [id], onDelete: Cascade)
+}
+
+// Задача на kanban доске
+model Task {
+  id          String       @id @default(cuid())
+  title       String
+  description String?
+  status      TaskStatus   @default(TODO)
+  priority    TaskPriority @default(MEDIUM)
+  order       Int          @default(0)
+
+  dueDate     DateTime?
+
+  teamId      String
+  assigneeId  String?
+  creatorId   String
+
+  team     Team  @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  assignee User? @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  creator  User  @relation("TaskCreator", fields: [creatorId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// Оценка участника
+model Rating {
+  id         String   @id @default(cuid())
+
+  // Оценки по категориям (0-5, 0 = не оценено)
+  communication Int @default(0)
+  skills        Int @default(0)
+  teamwork      Int @default(0)
+  reliability   Int @default(0)
+  creativity    Int @default(0)
+
+  comment    String?
+
+  fromUserId String
+  toUserId   String
+  projectId  String?  // опционально, к какому проекту относится
+
+  fromUser User @relation("RatingFrom", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUser   User @relation("RatingTo", fields: [toUserId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([fromUserId, toUserId, projectId])
+}
+
+// Мероприятие/Хакатон
+model Event {
+  id          String    @id @default(cuid())
+  title       String
+  description String
+  type        EventType @default(HACKATHON)
+  location    String?
+  isOnline    Boolean   @default(false)
+  externalUrl String?
+  prize       String?
+  tags        String[]  @default([])
+
+  startDate   DateTime
+  endDate     DateTime
+
+  maxParticipants Int?
+
+  organizerId String
+  organizer   User      @relation("EventOrganizer", fields: [organizerId], references: [id])
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  participants EventParticipant[]
+}
+
+// Участник мероприятия
+model EventParticipant {
+  id        String   @id @default(cuid())
+  eventId   String
+  userId    String
+
+  registeredAt DateTime @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+}
+
+// Тип кода верификации
+enum VerificationCodeType {
+  REGISTER
+  LOGIN
+}
+
+// Код верификации для email
+model VerificationCode {
+  id        String               @id @default(cuid())
+  code      String
+  email     String
+  type      VerificationCodeType @default(LOGIN)
+  userId    String?
+  expiresAt DateTime
+  used      Boolean              @default(false)
+
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([email, code])
+}
+
+// Refresh токены
+model RefreshToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  expiresAt DateTime
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// Проект в портфолио
+model PortfolioProject {
+  id          String    @id @default(cuid())
+  title       String
+  description String
+  image       String?
+  role        String
+  completedAt DateTime
+
+  // Ссылки
+  githubUrl   String?
+  demoUrl     String?
+  otherUrl    String?
+
+  // Теги и достижения
+  tags        String[]  @default([])
+  highlights  String[]  @default([])
+
+  teamSize    Int?
+
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+// Уведомление
+model Notification {
+  id        String           @id @default(cuid())
+  type      NotificationType
+  title     String
+  message   String
+  data      Json?            // Дополнительные данные (projectId, teamId, etc.)
+  isRead    Boolean          @default(false)
+
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime         @default(now())
+
+  @@index([userId, isRead])
+  @@index([userId, createdAt])
+}

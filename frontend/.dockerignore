@@ -1,0 +1,14 @@
+node_modules
+.next
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+*.md
+*.log
+coverage
+.nyc_output
+.vscode
+.idea
+out
